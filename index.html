@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow,noarchive,nosnippet,noimageindex">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#05121b">
+  <title>Зимний сеанс</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; media-src blob:; img-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#020609;color:white;font:1rem/1.5 system-ui,sans-serif;overflow:hidden;color-scheme:dark}
+    main{position:fixed;inset:0;display:grid;place-items:center;background:#020609;isolation:isolate}
+    main:before{content:"";position:absolute;inset:-15%;z-index:-1;background:linear-gradient(180deg,#00121ca6,#0d182248 50%,#020912d4),var(--frame,linear-gradient(#0a2332,#132335)) center/cover;filter:blur(42px) brightness(.55);transition:opacity .5s}
+    main.running:before{opacity:0}
+    figure{margin:0;position:relative;width:min(100vw,177.777778vh);width:min(100vw,177.777778dvh);aspect-ratio:16/9}
+    video{display:block;width:100%;height:100%;object-fit:contain;background:black}
+    button{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;display:grid;place-items:center;color:#fffcf3;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;padding:0}
+    button:focus-visible{outline:3px solid #ffe5a6;outline-offset:-4px}
+    button svg{width:clamp(62px,10vmin,96px);filter:drop-shadow(0 4px 14px #0006);transition:transform .2s}
+    @media (hover:hover){button:hover svg{transform:scale(1.06)}}
+    [hidden]{display:none!important}
+
+    #wait{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+    #wait span{width:74px;height:74px;border-radius:100%;display:grid;place-items:center;color:#fff5e0;font-size:1rem;font-variant-numeric:tabular-nums;background:radial-gradient(circle closest-side,#061e2bf2 94%,transparent 96%),conic-gradient(#ffdc96 var(--v,0%),#ffffff38 0);box-shadow:0 5px 24px #0c131c44}
+    #wait[hidden]{display:none}
+    #msg{position:fixed;inset:auto 8% 18%;text-align:center;font-size:1.08rem;line-height:1.55;color:#ffeacc}
+    #msg a{color:inherit}
+    @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+  </style>
+</head>
+<body>
+<main>
+  <figure>
+    <video preload="auto" aria-label="Новогодний мультфильм"></video>
+    <div id="wait" role="status" aria-label="Загрузка видео"><span>…</span></div>
+    <button type="button" hidden aria-label="Смотреть со звуком">
+      <svg viewBox="0 0 82 82" aria-hidden="true"><circle cx="41" cy="41" r="38" fill="#041d2d" fill-opacity=".83" stroke="#ffe3a4" stroke-width="1.5"/><path d="M32 27 Q32 24 35 25.6 L58 39 Q61 41 58 43 L35 56.4 Q32 58 32 55Z" fill="currentColor"/></svg>
+    </button>
+  </figure>
+
+  <p id="msg" role="alert" hidden></p>
+  <noscript>Чтобы посмотреть фильм, включи JavaScript в браузере.</noscript>
+</main>
+<script>
+'use strict';
+const film=document.querySelector('video'), start=document.querySelector('button'), main=document.querySelector('main'),
+ wait=document.querySelector('#wait'), counter=wait.querySelector('span'), msg=document.querySelector('#msg');
+const token=location.hash.slice(1);
+let ready=false, issue=false;
+function status(text, retry) {
+ issue=true; wait.hidden=true; start.hidden=true; msg.hidden=false; msg.textContent=text;
+ if(retry){const a=document.createElement('a');a.href=location.href;a.textContent='Загрузить ещё раз';a.onclick=e=>{e.preventDefault();location.reload()};msg.append(document.createElement('br'),a)}
+}
+function cover(){film.controls=false;start.hidden=false;main.classList.remove('running')}
+function playing(){start.hidden=true;film.controls=true;main.classList.add('running');wait.hidden=true;msg.hidden=true}
+film.addEventListener('playing',playing);
+film.addEventListener('error',()=>status('Не получилось открыть видео.',true));
+film.addEventListener('ended',()=>{if(!film.webkitDisplayingFullscreen && !document.fullscreenElement)cover()});
+film.addEventListener('webkitendfullscreen',()=>{if(film.ended)cover()});
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement && film.ended)cover()});
+start.addEventListener('click',()=>{
+ if(!ready)return;
+ if(film.ended)film.currentTime=0;
+ film.muted=false;playing();
+ const result=film.play();if(result)result.catch(()=>{film.controls=true;start.hidden=true;main.classList.remove('running')});
+ if(matchMedia('(pointer:coarse)').matches && film.requestFullscreen && document.fullscreenEnabled){
+  try{const fs=film.requestFullscreen();if(fs)fs.catch(()=>{});}catch{}
+ }
+});
+const n=6, progress=Array(n).fill(0);
+function update(i,value){if(i<0)return;progress[i]=Math.max(progress[i],value);const p=Math.min(99,Math.floor(100*progress.reduce((a,b)=>a+b,0)/n));wait.style.setProperty('--v',p+'%');counter.textContent=p+'%'}
+function load(file,i){return new Promise((ok,fail)=>{
+ const req=new XMLHttpRequest();req.open('GET',file);req.responseType='arraybuffer';req.timeout=80000;
+ req.onprogress=e=>{if(e.lengthComputable)update(i,e.loaded/e.total)};
+ req.onerror=req.ontimeout=()=>fail(new Error('network'));
+ req.onload=()=>req.status===200?ok(new Uint8Array(req.response)):fail(new Error('response'));
+ req.send();
+})}
+async function show(){
+ if(!/^[A-Za-z0-9_-]{22}$/.test(token))return status('Наведи камеру на QR-код на билете.');
+ if(!window.crypto || !crypto.subtle)return status('Открой эту ссылку в Safari или Chrome.');
+ const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(token.replace(/-/g,'+').replace(/_/g,'/')+'=='),x=>x.charCodeAt(0)),{name:'AES-GCM'},false,['decrypt']);
+ async function part(file,i=-1){
+  for(let attempt=0;attempt<3;attempt++){
+   try{
+    const a=await load(file,i);
+    const buf=await crypto.subtle.decrypt({name:'AES-GCM',iv:a.subarray(0,12),additionalData:new TextEncoder().encode(file)},key,a.subarray(12));
+    update(i,1);return buf;
+   }catch(e){if(attempt===2 || e.name==='OperationError')throw e;await new Promise(r=>setTimeout(r,600*(attempt+1)))}
+  }
+ }
+ const poster=part('frame.bin').then(data=>{const uri=URL.createObjectURL(new Blob([data],{type:'image/jpeg'}));film.poster=uri;main.style.setProperty('--frame','url("'+uri+'")')}).catch(()=>{});
+ let j=0; const chunks=[];
+ async function next(){while(j<n){const i=j++;chunks[i]=await part(i+'.bin',i)}}
+ await Promise.all([next(),next(),next()]);
+ const url=URL.createObjectURL(new Blob(chunks,{type:'video/mp4'}));chunks.length=0;film.src=url;film.load();
+ if(!issue){ready=true;wait.hidden=true;cover()}
+}
+show().catch(e=>status(e.name==='OperationError'?'Проверь QR-код на билете.':'Не удалось загрузить видео.',true));
+</script>
+</body>
+</html>
