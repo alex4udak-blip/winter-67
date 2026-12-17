@@ -47,16 +47,29 @@
 'use strict';
 const film=document.querySelector('video'), start=document.querySelector('button'), main=document.querySelector('main'),
  wait=document.querySelector('#wait'), counter=wait.querySelector('span'), msg=document.querySelector('#msg');
+const clips=["p00-746e2556.bin","p01-415f00be.bin","p02-00197113.bin","p03-54158f02.bin","p04-0c40388f.bin","p05-1ea14344.bin","p06-9daaef82.bin","p07-74c02add.bin","p08-8e6b6137.bin","p09-6f23433e.bin","p10-5b6f4387.bin","p11-6210119a.bin","p12-902fe358.bin","p13-1bfc9e63.bin","p14-7ee33526.bin","p15-45a1efd2.bin","p16-f83f4c72.bin","p17-b9d30345.bin"];
+const mime='video/mp4; codecs="avc1.640020, mp4a.40.2"';
 const token=location.hash.slice(1);
-let ready=false, issue=false;
-function status(text, retry) {
- issue=true; wait.hidden=true; start.hidden=true; msg.hidden=false; msg.textContent=text;
- if(retry){const a=document.createElement('a');a.href=location.href;a.textContent='Загрузить ещё раз';a.onclick=e=>{e.preventDefault();location.reload()};msg.append(document.createElement('br'),a)}
+let ready=false, mode='init', retryNative=null;
+function status(text,retry=false){
+ mode='error';ready=false;wait.hidden=start.hidden=true;msg.hidden=false;msg.textContent=text;
+ if(retry){
+  const a=document.createElement('a');a.href=location.href;a.textContent='Загрузить ещё раз';
+  a.onclick=e=>{e.preventDefault();location.reload()};msg.append(document.createElement('br'),a)
+ }
 }
+function problem(e){status(e?.name==='OperationError'?'Проверь QR-код на билете.':'Не удалось загрузить видео.',true)}
 function cover(){film.controls=false;start.hidden=false;main.classList.remove('running')}
-function playing(){start.hidden=true;film.controls=true;main.classList.add('running');wait.hidden=true;msg.hidden=true}
+function playing(){start.hidden=true;film.controls=true;main.classList.add('running');wait.hidden=msg.hidden=true}
+function playable(){
+ if(mode==='error')return;
+ ready=true;wait.hidden=true;cover()
+}
 film.addEventListener('playing',playing);
-film.addEventListener('error',()=>status('Не получилось открыть видео.',true));
+film.addEventListener('error',()=>{
+ if(mode==='stream')retryNative();
+ else if(mode==='file')status('Не получилось открыть видео.',true)
+});
 film.addEventListener('ended',()=>{if(!film.webkitDisplayingFullscreen && !document.fullscreenElement)cover()});
 film.addEventListener('webkitendfullscreen',()=>{if(film.ended)cover()});
 document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement && film.ended)cover()});
@@ -64,16 +77,21 @@ start.addEventListener('click',()=>{
  if(!ready)return;
  if(film.ended)film.currentTime=0;
  film.muted=false;playing();
- const result=film.play();if(result)result.catch(()=>{film.controls=true;start.hidden=true;main.classList.remove('running')});
+ const result=film.play();if(result)result.catch(()=>{
+  if(ready){film.controls=true;start.hidden=true;main.classList.remove('running')}
+ });
  if(matchMedia('(pointer:coarse)').matches && film.requestFullscreen && document.fullscreenEnabled){
-  try{const fs=film.requestFullscreen();if(fs)fs.catch(()=>{});}catch{}
+  try{const fs=film.requestFullscreen();if(fs)fs.catch(()=>{})}catch{}
  }
 });
-const n=6, progress=Array(n).fill(0);
-function update(i,value){if(i<0)return;progress[i]=Math.max(progress[i],value);const p=Math.min(99,Math.floor(100*progress.reduce((a,b)=>a+b,0)/n));wait.style.setProperty('--v',p+'%');counter.textContent=p+'%'}
-function load(file,i){return new Promise((ok,fail)=>{
- const req=new XMLHttpRequest();req.open('GET',file);req.responseType='arraybuffer';req.timeout=80000;
- req.onprogress=e=>{if(e.lengthComputable)update(i,e.loaded/e.total)};
+function update(value){
+ if(ready)return;
+ const p=Math.min(99,Math.floor(100*value));
+ wait.style.setProperty('--v',p+'%');counter.textContent=p+'%'
+}
+function load(file,progress){return new Promise((ok,fail)=>{
+ const req=new XMLHttpRequest();req.open('GET',file);req.responseType='arraybuffer';req.timeout=30000;
+ req.onprogress=e=>{if(progress && e.lengthComputable)progress(e.loaded/e.total)};
  req.onerror=req.ontimeout=()=>fail(new Error('network'));
  req.onload=()=>req.status===200?ok(new Uint8Array(req.response)):fail(new Error('response'));
  req.send();
@@ -82,23 +100,82 @@ async function show(){
  if(!/^[A-Za-z0-9_-]{22}$/.test(token))return status('Наведи камеру на QR-код на билете.');
  if(!window.crypto || !crypto.subtle)return status('Открой эту ссылку в Safari или Chrome.');
  const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(token.replace(/-/g,'+').replace(/_/g,'/')+'=='),x=>x.charCodeAt(0)),{name:'AES-GCM'},false,['decrypt']);
- async function part(file,i=-1){
+ async function part(file,progress){
   for(let attempt=0;attempt<3;attempt++){
    try{
-    const a=await load(file,i);
+    const a=await load(file,progress);
     const buf=await crypto.subtle.decrypt({name:'AES-GCM',iv:a.subarray(0,12),additionalData:new TextEncoder().encode(file)},key,a.subarray(12));
-    update(i,1);return buf;
-   }catch(e){if(attempt===2 || e.name==='OperationError')throw e;await new Promise(r=>setTimeout(r,600*(attempt+1)))}
+    if(progress)progress(1);return buf;
+   }catch(e){if(attempt===2 || e.name==='OperationError')throw e;await new Promise(r=>setTimeout(r,450*(attempt+1)))}
   }
  }
- const poster=part('frame.bin').then(data=>{const uri=URL.createObjectURL(new Blob([data],{type:'image/jpeg'}));film.poster=uri;main.style.setProperty('--frame','url("'+uri+'")')}).catch(()=>{});
- let j=0; const chunks=[];
- async function next(){while(j<n){const i=j++;chunks[i]=await part(i+'.bin',i)}}
- await Promise.all([next(),next(),next()]);
- const url=URL.createObjectURL(new Blob(chunks,{type:'video/mp4'}));chunks.length=0;film.src=url;film.load();
- if(!issue){ready=true;wait.hidden=true;cover()}
+ let sourceURL,openTimeout;
+ // Use the ordinary fast-start MP4 on older devices and after any unsupported MediaSource operation.
+ async function native(){
+  if(mode==='loading'||mode==='file'||mode==='error')return;
+  mode='loading';clearTimeout(openTimeout);
+  const pos=film.currentTime||0;
+  ready=false;start.hidden=true;wait.hidden=false;update(0);main.classList.remove('running');
+  if(sourceURL){film.pause();film.removeAttribute('src');film.load();URL.revokeObjectURL(sourceURL)}
+  film.disableRemotePlayback=false;
+  const chunks=[],progress=Array(6).fill(0);let j=0;
+  async function next(){while(j<6){
+   const i=j++;
+   chunks[i]=await part(i+'.bin',value=>{progress[i]=value;update(progress.reduce((a,b)=>a+b,0)/6)})
+  }}
+  await Promise.all([next(),next(),next()]);
+  mode='file';film.src=URL.createObjectURL(new Blob(chunks,{type:'video/mp4'}));film.load();
+  if(pos)film.currentTime=pos;
+  playable()
+ }
+ retryNative=()=>native().catch(problem);
+ const Source=[window.MediaSource,window.ManagedMediaSource].find(s=>s && s.isTypeSupported(mime));
+ async function stream(){
+  mode='stream';
+  const ms=new Source();
+  if(Source===window.ManagedMediaSource)film.disableRemotePlayback=true;
+  const opened=new Promise(resolve=>ms.addEventListener('sourceopen',resolve,{once:true}));
+  openTimeout=setTimeout(retryNative,4500);
+  sourceURL=URL.createObjectURL(ms);film.src=sourceURL;
+  const intro=part(clips[0],x=>{if(mode==='stream')update(x)});
+  await opened;clearTimeout(openTimeout);
+  if(mode!=='stream')return;
+  const buffer=ms.addSourceBuffer(mime);ms.duration=85.2;
+  function append(bytes){return new Promise((done,fail)=>{
+   const timer=setTimeout(()=>fail(new Error('buffer')),6000);
+   function clean(){clearTimeout(timer);buffer.removeEventListener('updateend',success);buffer.removeEventListener('error',failure)}
+   function success(){clean();done()}
+   function failure(){clean();fail(new Error('format'))}
+   buffer.addEventListener('error',failure);buffer.addEventListener('updateend',success);
+   try{buffer.appendBuffer(bytes)}catch(e){clean();fail(e)}
+  })}
+  const first=await intro;
+  if(mode!=='stream')return;
+  await append(first);
+  if(mode!=='stream')return;
+  playable();
+  // Keep at most three pending downloads, appended in timestamp order.
+  const pending=[];
+  let j=1;
+  for(let i=1;i<clips.length;i++){
+   while(j<clips.length && j<i+3){
+    const p=part(clips[j++]);p.catch(()=>{});pending.push(p)
+   }
+   const next=await pending.shift();
+   if(mode!=='stream')return;
+   await append(next);
+   if(mode!=='stream')return
+  }
+  if(ms.readyState==='open')ms.endOfStream()
+ }
+ if(Source)stream().catch(e=>{if(mode==='stream'){if(e.name==='OperationError')problem(e);else retryNative()}});
+ else retryNative();
+ part('frame.bin').then(data=>{
+  const uri=URL.createObjectURL(new Blob([data],{type:'image/jpeg'}));
+  film.poster=uri;main.style.setProperty('--frame','url("'+uri+'")')
+ }).catch(()=>{});
 }
-show().catch(e=>status(e.name==='OperationError'?'Проверь QR-код на билете.':'Не удалось загрузить видео.',true));
+show().catch(problem);
 </script>
 </body>
 </html>
